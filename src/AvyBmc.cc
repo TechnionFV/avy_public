@@ -37,16 +37,12 @@ namespace ABC_NAMESPACE {
 extern Aig_Man_t *Abc_NtkToDar(Abc_Ntk_t *pNtk, int fExors, int fRegisters);
 }
 
+// inputs and latch resets of the input file, for its witness
+static AigFileInfo gFileInfo;
+
 static Aig_Man_t *loadAig(std::string fname) {
-  Abc_Frame_t *pFrame = Abc_FrameGetGlobalFrame();
-
   VERBOSE(2, vout() << "\tReading AIG from '" << fname << "'\n";);
-  std::string cmd = "read " + fname;
-  Cmd_CommandExecute(pFrame, cmd.c_str());
-
-  Abc_Ntk_t *pNtk = Abc_FrameReadNtk(pFrame);
-
-  return Abc_NtkToDar(pNtk, 0, 1);
+  return Aig_LoadSafetyAig(fname, gFileInfo);
 }
 
 static std::string gCnfFile;
@@ -341,17 +337,7 @@ template <typename Sat> void AvyBmc::printCex(Sat &s, Unroller<Sat> &unroller) {
   }
 
   std::ostream &out = *pOut;
-  out << "1\n"
-      << "b0\n";
-  int nRegs = Aig_ManRegNum(&*m_Aig);
-  // HACK: stick_error adds an extra latch
-  if (gParams.stick_error)
-    nRegs--;
-
-  for (int i = 0; i < nRegs; i++)
-    out << "0";
-  out << "\n";
-
+  std::vector<std::string> frames;
   for (int i = 0; i < unroller.frames(); i++) {
     abc::Vec_Int_t *PIs = unroller.getPrimaryInputs(i);
 
@@ -365,6 +351,7 @@ template <typename Sat> void AvyBmc::printCex(Sat &s, Unroller<Sat> &unroller) {
         continue;
     }
 
+    std::string frame;
     Vec_IntForEachEntry(PIs, input, j) {
       // -- skipping the first input of the first frame
       // -- It is used for reset and is not part of the
@@ -372,9 +359,9 @@ template <typename Sat> void AvyBmc::printCex(Sat &s, Unroller<Sat> &unroller) {
       // -- TODO TR0
       if (j == 0 && i == 0)
         continue;
-      out << (s.getVarVal(input) ? "1" : "0");
+      frame += s.getVarVal(input) ? '1' : '0';
     }
-    out << "\n";
+    frames.push_back(frame);
     if (gParams.stick_error && i + 1 < unroller.frames()) {
       abc::Vec_Int_t *vOuts = unroller.getOutputs(i);
       int output = Vec_IntEntry(vOuts, Vec_IntSize(vOuts) - 1);
@@ -386,8 +373,7 @@ template <typename Sat> void AvyBmc::printCex(Sat &s, Unroller<Sat> &unroller) {
     }
   }
 
-  out << ".\n";
-  out << std::flush;
+  Aig_PrintWitness(out, gFileInfo, frames);
 }
 
 } // namespace avy

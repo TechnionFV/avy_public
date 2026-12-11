@@ -154,7 +154,6 @@ tribool AvyQuip::operator()(unsigned nFrame, Sat &solver, Muser2 &muser,
 
         unsigned nOldInvars = pPdr->getInvarSize();
         if (m.doPdrTrace(itp, true)) {
-          outs() << "0\nb0\n.\n";
           VERBOSE(1, pPdr->statusLn(vout()););
           Stats::set("Result", "UNSAT");
           RetValue = true;

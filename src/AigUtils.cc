@@ -8,7 +8,14 @@
 #include "avy/Util/Global.h"
 #include "avy/Util/Stats.h"
 
+#include "base/main/main.h"
+
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
 namespace ABC_NAMESPACE {
+extern Aig_Man_t *Abc_NtkToDar(Abc_Ntk_t *pNtk, int fExors, int fRegisters);
 Aig_Obj_t *Aig_Mux2(Aig_Man_t *p, Aig_Obj_t *pC, Aig_Obj_t *p1, Aig_Obj_t *p0);
 // extern Gia_Man_t * Gia_SweeperSweep( Gia_Man_t * p, Vec_Int_t * vProbeOuts,
 // int nWords, int nConfs, int fVerify, int fVerbose );
@@ -18,6 +25,100 @@ extern Gia_Man_t *Gia_SweeperSweep(Gia_Man_t *p, Vec_Int_t *vProbeOuts,
 
 using namespace avy::abc;
 namespace avy {
+
+Aig_Man_t *Aig_LoadSafetyAig(const std::string &fname, AigFileInfo &info) {
+  // header: aig M I L O A [B C J F]
+  int nHeader[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+  {
+    std::ifstream in(fname.c_str(), std::ios::binary);
+    std::string line, tag;
+    std::getline(in, line);
+    std::istringstream hs(line);
+    hs >> tag;
+    for (int i = 0; i < 9 && (hs >> nHeader[i]); i++)
+      ;
+  }
+  int nOutputs = nHeader[3], nBad = nHeader[5];
+
+  Abc_Frame_t *pFrame = Abc_FrameGetGlobalFrame();
+  std::string cmd = "read " + fname;
+  Cmd_CommandExecute(pFrame, cmd.c_str());
+  Abc_Ntk_t *pNtk = Abc_FrameReadNtk(pFrame);
+  Abc_Obj_t *pLatch;
+  int i, nDc = 0;
+  info.nPis = Abc_NtkPiNum(pNtk);
+  info.vInit.clear();
+  Abc_NtkForEachLatch(pNtk, pLatch, i) {
+    info.vInit.push_back(Abc_LatchIsInit0(pLatch)   ? 0
+                         : Abc_LatchIsInit1(pLatch) ? 1
+                                                    : 2);
+    nDc += Abc_LatchIsInitDc(pLatch);
+  }
+
+  // the outputs are not properties when the file has bad-state properties
+  if (nBad > 0 && nOutputs > 0) {
+    std::cerr << "Warning: the file has bad-state properties, so its "
+              << nOutputs << " plain output(s) are ignored\n";
+    for (int k = 0; k < nOutputs; k++)
+      Abc_NtkDeleteObj(Abc_NtkPo(pNtk, 0));
+    Abc_AigCleanup((Abc_Aig_t *)pNtk->pManFunc);
+  }
+
+  // a latch that may start at either value would be taken to start at 0:
+  // as "&r" does, take its first value from a new input
+  if (nDc > 0) {
+    Cmd_CommandExecute(pFrame, "logic");
+    Cmd_CommandExecute(pFrame, "undc");
+    Cmd_CommandExecute(pFrame, "strash");
+    pNtk = Abc_FrameReadNtk(pFrame);
+  }
+
+  // invariant constraints arrive as extra outputs: fold them into the
+  // property, so that only the runs that satisfy them are checked
+  if (Abc_NtkConstrNum(pNtk) > 0) {
+    Cmd_CommandExecute(pFrame, "fold");
+    pNtk = Abc_FrameReadNtk(pFrame);
+  }
+
+  // the verification condition is built for a single property
+  if (Abc_NtkPoNum(pNtk) > 1) {
+    std::cerr << "Warning: the model has " << Abc_NtkPoNum(pNtk)
+              << " properties, only the first one is checked\n";
+    while (Abc_NtkPoNum(pNtk) > 1)
+      Abc_NtkDeleteObj(Abc_NtkPo(pNtk, 1));
+    Abc_AigCleanup((Abc_Aig_t *)pNtk->pManFunc);
+  }
+
+  Aig_Man_t *pAig = Abc_NtkToDar(pNtk, 0, 1);
+  // the verification condition needs a latch: give a model without latches
+  // (or whose property depends on none) one that stays at 0
+  if (Aig_ManRegNum(pAig) == 0) {
+    Aig_ObjCreateCi(pAig);
+    Aig_ObjCreateCo(pAig, Aig_ManConst0(pAig));
+    Aig_ManSetRegNum(pAig, 1);
+  }
+  return pAig;
+}
+
+void Aig_PrintWitness(std::ostream &out, const AigFileInfo &info,
+                      const std::vector<std::string> &frames) {
+  out << "1\n"
+      << "b0\n";
+  // the inputs added for don't-care latches hold their first value
+  int nDc = 0;
+  for (size_t k = 0; k < info.vInit.size(); k++) {
+    if (info.vInit[k] < 2)
+      out << info.vInit[k];
+    else {
+      size_t idx = info.nPis + nDc++;
+      out << (frames.size() && idx < frames[0].size() ? frames[0][idx] : '0');
+    }
+  }
+  out << "\n";
+  for (size_t f = 0; f < frames.size(); f++)
+    out << frames[f].substr(0, info.nPis) << "\n";
+  out << ".\n" << std::flush;
+}
 
 /**
  * Duplicate p but keep only one specified output , or none if nPo is -1

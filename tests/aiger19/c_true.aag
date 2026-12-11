@@ -1,0 +1,7 @@
+aag 2 1 1 0 0 1 1 0 0
+2
+4 1
+4
+1
+c
+latch l goes from 0 to 1, constraint true: bad = l fails at step 1.

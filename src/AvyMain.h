@@ -73,6 +73,8 @@ public:
                  UnsatCoreComputer<Sat> &unsatCoreComputer);
 
   bool validateItp(AigManPtr itp, bool propagate = false);
+  /// print the safe verdict if the invariant validates, and return the exit code
+  int reportSafe();
 
   ///adds pre-condition clauses to a single frame in vc
   void addPreCond(SafetyVC2& vc,int nFrame);
