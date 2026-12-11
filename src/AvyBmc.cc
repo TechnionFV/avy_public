@@ -226,8 +226,6 @@ tribool AvyBmc::bmc(SafetyVC2 &vc, Sat &solver, Unroller<Sat> &unroller,
 
   IntVector assumptions;
   assumptions.push_back(unroller.getBadLit());
-  int reset_input = Vec_IntGetEntry(unroller.getPrimaryInputs(0), 0);
-  assumptions.push_back(lit_neg(reset_input));
   if (m_CnfFile != "")
     solver.dumpCnf(m_CnfFile, assumptions);
 

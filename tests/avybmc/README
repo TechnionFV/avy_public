@@ -1,0 +1,3 @@
+Small models whose output fails at a known step. run.sh checks that avybmc
+reports the failure with and without --opt-bmc and replays its witnesses with
+aigsim. The comment section of each model gives the step.
