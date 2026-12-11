@@ -1,0 +1,5 @@
+aag 1 0 1 0 0 1
+2 2 2
+2
+c
+latch l may start at 0 or 1 and keeps its value: bad = l fails at step 0.

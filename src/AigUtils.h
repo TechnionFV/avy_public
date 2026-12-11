@@ -8,8 +8,10 @@
 #include "avy/Util/AvyTribool.h"
 #include "AvyTypes.h" //IntVector
 
-#include <vector>
 #include <memory>
+#include <ostream>
+#include <string>
+#include <vector>
 
 namespace avy {
 using namespace avy::abc;
@@ -28,6 +30,32 @@ inline AigManPtr aigPtr(Aig_Man_t *p) { return AigManPtr(p, aig_deleter()); }
 inline AigManPtr newAigPtr(int nNodesMax) {
   return aigPtr(Aig_ManStart(nNodesMax));
 }
+
+/// Inputs and latch resets of an AIGER file, as needed to write a witness
+struct AigFileInfo {
+  int nPis;
+  /// reset of each latch: 0, 1 or 2 when the latch starts at either value
+  std::vector<int> vInit;
+  AigFileInfo() : nPis(-1) {}
+};
+
+/**
+ * Read an AIGER file as a single safety property: the plain outputs are
+ * dropped when the file has bad-state properties (AIGER 1.9), a latch that
+ * may start at either value gets a free input for its first value,
+ * invariant constraints are folded into the property, and only the first
+ * property is kept.
+ */
+Aig_Man_t *Aig_LoadSafetyAig(const std::string &fname, AigFileInfo &info);
+
+/**
+ * Write an AIGER witness for the file described by info. Each entry of
+ * frames holds the input values of one step of the loaded model: the
+ * inputs of the file, then one input per latch that may start at either
+ * value.
+ */
+void Aig_PrintWitness(std::ostream &out, const AigFileInfo &info,
+                      const std::vector<std::string> &frames);
 
 Aig_Man_t *Aig_ManReplacePo(Aig_Man_t *pSeqMan, Aig_Man_t *pCombMan,
                             bool fComp);

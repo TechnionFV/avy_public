@@ -1,0 +1,3 @@
+Small AIGER 1.9 models with a known verdict. run.sh checks the exit code of
+avy and avybmc on each and replays their witnesses with aigsim. The comment
+section of each model gives its verdict.

@@ -1,0 +1,7 @@
+aag 2 1 1 0 0 1 1 0 0
+2
+4 0
+4
+2
+c
+latch l stays 0, constraint i: bad = l never holds.

@@ -29,16 +29,12 @@ namespace ABC_NAMESPACE {
 extern Aig_Man_t *Abc_NtkToDar(Abc_Ntk_t *pNtk, int fExors, int fRegisters);
 }
 
+// inputs and latch resets of the input file, for its witness
+static AigFileInfo gFileInfo;
+
 static Aig_Man_t *loadAig(std::string fname) {
-  Abc_Frame_t *pFrame = Abc_FrameGetGlobalFrame();
-
   VERBOSE(2, vout() << "\tReading AIG from '" << fname << "'\n";);
-  string cmd = "read " + fname;
-  Cmd_CommandExecute(pFrame, cmd.c_str());
-
-  Abc_Ntk_t *pNtk = Abc_FrameReadNtk(pFrame);
-
-  return Abc_NtkToDar(pNtk, 0, 1);
+  return Aig_LoadSafetyAig(fname, gFileInfo);
 }
 
 namespace avy {
@@ -134,9 +130,8 @@ int AvyMain::run(Sat &solver, Muser2 &muser, Unroller<Sat> &unroller) {
       Stats::uset("k-ind-lemmas", m_pPdr->getNumLemmas(true));
       if (res == 1) {
         // vout () << "SAFE\n";
-        outs() << "0";
         Stats::set("Result", "UNSAT");
-        return m_pPdr->validateInvariant() ? 0 : 3;
+        return reportSafe();
       } else if (res == 0) {
         outs() << "1";
         Stats::set("Result", "SAT");
@@ -204,7 +199,6 @@ int AvyMain::run(Sat &solver, Muser2 &muser, Unroller<Sat> &unroller) {
       }
       if (doPdrTrace(itp)) {
         m_pPdr->setSafeLevel(nFrame);
-        outs() << "0\nb0\n.\n";
         VERBOSE(1, m_pPdr->statusLn(vout()););
         Stats::set("Result", "UNSAT");
         VERBOSE(4, m_pPdr->printCubesInfo(-1));
@@ -212,7 +206,7 @@ int AvyMain::run(Sat &solver, Muser2 &muser, Unroller<Sat> &unroller) {
         Stats::uset("lemmas", m_pPdr->getNumLemmas());
         Stats::uset("k-ind-lemmas", m_pPdr->getNumLemmas(true));
         printInvCert(gParams.certificate);
-        return m_pPdr->validateInvariant() ? 0 : 3;
+        return reportSafe();
       }
 
       end = m_pPdr->getNumLemmas();
@@ -257,7 +251,7 @@ int AvyMain::run(Sat &solver, Muser2 &muser, Unroller<Sat> &unroller) {
           m_pPdr->printCubesInfo(-1);
           Stats::uset("lemmas", m_pPdr->getNumLemmas());
           Stats::uset("k-ind-lemmas", m_pPdr->getNumLemmas(true));
-          return m_pPdr->validateInvariant() ? 0 : 3;
+          return reportSafe();
         }
         m_pPdr->setQuipMode(false);
         solver.setBudget(-1);
@@ -642,6 +636,16 @@ void AvyMain::addPreCond(SafetyVC2 &vc, int nFrame) {
   vc.modifyPreCond(nFrame) = m_Vc->getPreCond(nFrame);
 }
 
+int AvyMain::reportSafe() {
+  // a safe verdict is final for the caller, so check the invariant first
+  if (!m_pPdr->validateInvariant()) {
+    std::cerr << "Error: the invariant does not validate, no verdict\n";
+    return 3;
+  }
+  outs() << "0\nb0\n.\n";
+  return 0;
+}
+
 bool AvyMain::validateItp(AigManPtr itp, bool propagate) {
   ItpValidator<> v(propagate);
   return v(&*itp, &*m_Aig, *m_TraceMan, m_lemmaLevel);
@@ -653,7 +657,6 @@ void AvyMain::printCex(Sat &s, Unroller<Sat> &unroller) {
   if (gParams.cexFileName.empty()) return;
 
   AVY_ASSERT(!gParams.stutter);
-  AVY_ASSERT(gParams.tr0);
 
   VERBOSE(2, vout() << "Generating CEX: " << gParams.cexFileName << "\n";);
   boost::scoped_ptr<std::ofstream> pFout;
@@ -667,35 +670,32 @@ void AvyMain::printCex(Sat &s, Unroller<Sat> &unroller) {
   }
 
   std::ostream &out = *pOut;
-  out << "1\n"
-      << "b0\n";
-  int nRegs = Aig_ManRegNum(&*m_Aig);
-  // HACK: stick_error adds an extra latch
-  if (gParams.stick_error) nRegs--;
-
-  for (int i = 0; i < nRegs; i++) out << "0";
-  out << "\n";
-
+  std::vector<std::string> frames;
   for (int i = 0; i < unroller.frames(); i++) {
     abc::Vec_Int_t *PIs = unroller.getPrimaryInputs(i);
 
     int j, input;
 
-    // -- in the first frame, first PI is the reset signal
-    if (i == 0) {
+    // -- the first PI is the reset signal in the first frame, and in
+    // -- every frame without tr0
+    bool fReset = i == 0 || !gParams.tr0;
+    if (fReset) {
       input = Vec_IntEntry(PIs, 0);
-      // reset PI is on, current frame does not count
-      if (s.getVarVal(input)) continue;
+      // reset PI is on, the trace starts again at this frame
+      if (s.getVarVal(input)) {
+        frames.clear();
+        continue;
+      }
     }
 
+    std::string frame;
     Vec_IntForEachEntry(PIs, input, j) {
-      // -- skipping the first input of the first and last
-      // -- frames. It is used for reset and is not part of the
+      // -- skipping the reset input. It is not part of the
       // -- original circuit.
-      if (j == 0 && i == 0/*&& (i == 0 || i + 1 == unroller.frames ())*/) continue;
-      out << (s.getVarVal(input) ? "1" : "0");
+      if (j == 0 && fReset) continue;
+      frame += s.getVarVal(input) ? '1' : '0';
     }
-    out << "\n";
+    frames.push_back(frame);
     if (gParams.stick_error && i + 1 < unroller.frames()) {
       abc::Vec_Int_t *vOuts = unroller.getOutputs(i);
       int output = Vec_IntEntry(vOuts, Vec_IntSize(vOuts) - 1);
@@ -707,8 +707,7 @@ void AvyMain::printCex(Sat &s, Unroller<Sat> &unroller) {
     }
   }
 
-  out << ".\n";
-  out << std::flush;
+  Aig_PrintWitness(out, gFileInfo, frames);
 }
 
 /**
